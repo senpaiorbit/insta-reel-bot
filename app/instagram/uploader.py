@@ -24,7 +24,9 @@
 from __future__ import annotations
 
 import logging
+import os
 import time
+import urllib.parse
 
 log = logging.getLogger(__name__)
 
@@ -56,6 +58,43 @@ def _configure(handle, upload_id: str, caption: str, hide_counts: bool,
     )
 
 
+def _current_session_id(adapter) -> str:
+    try:
+        sess = adapter._ig._session_mgr._sessions[0]
+        return str(getattr(sess, "session_id", "") or "")
+    except Exception:  # noqa: BLE001 - fall back to env
+        return os.environ.get("SESSION_ID", "")
+
+
+def _upload_via_instagrapi(session_id: str, video_path: str,
+                           cover_path: str | None, caption: str,
+                           hide_counts: bool, share_to_feed: bool) -> str:
+    """Publish a Reel through the mobile private API (instagrapi).
+
+    The web ``configure_to_clips`` endpoint is blocked from datacenter IPs
+    (empty HTML 200); the mobile API accepts the same session.
+    """
+    from instagrapi import Client
+
+    cl = Client()
+    try:
+        cl.login_by_sessionid(session_id)
+    except Exception:
+        cl.login_by_sessionid(urllib.parse.unquote(session_id))
+    extra = {"like_and_view_counts_disabled": 1} if hide_counts else {}
+    res = cl.clip_upload(
+        video_path,
+        caption or "",
+        thumbnail=cover_path or None,
+        show_preview_in_feed=bool(share_to_feed),
+        extra_data=extra,
+    )
+    pk = getattr(res, "pk", None) or getattr(res, "id", None)
+    if not pk:
+        raise RuntimeError("instagrapi returned no media pk")
+    return str(pk)
+
+
 def upload_reel(adapter, *, video_path: str, cover_path: str | None,
                 caption: str, duration: float, hide_counts: bool,
                 share_to_feed: bool = True) -> str:
@@ -67,6 +106,18 @@ def upload_reel(adapter, *, video_path: str, cover_path: str | None,
         log.info("SHARE_TO_FEED requested — setting clips_share_preview_to_feed=1")
     else:
         log.info("SHARE_TO_FEED skipped — clips_share_preview_to_feed=0 (Reels tab only)")
+
+    session_id = _current_session_id(adapter)
+    if session_id:
+        try:
+            log.info("UPLOAD trying instagrapi (mobile API)")
+            pk = _upload_via_instagrapi(session_id, video_path, cover_path,
+                                        caption or "", hide_counts, share_to_feed)
+            log.info("UPLOAD success via instagrapi destination_media_id=%s", pk)
+            return pk
+        except Exception as exc:  # noqa: BLE001 - fall back to web API
+            log.warning("UPLOAD instagrapi failed, falling back to web API: %r", exc)
+
     upload_api = adapter._ig.upload
     with open(video_path, "rb") as fh:
         video_data = fh.read()
