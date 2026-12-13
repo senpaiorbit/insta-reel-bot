@@ -32,6 +32,8 @@ def create_client(settings) -> InstagramAdapter:
         session_blob=settings.INSTAGRAM_SESSION,
         env_cookies=cookies,
         proxy_url=proxy_url,
+        proxy_api_url=getattr(settings, "PROXY_API_URL", ""),
+        proxy_api_limit=getattr(settings, "PROXY_API_LIMIT", 50),
     )
     user = settings.INSTAGRAM_USERNAME or settings.DESTINATION_USERNAME or "?"
     log.info("AUTH ready account=%s", user)

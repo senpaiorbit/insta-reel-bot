@@ -82,6 +82,38 @@ def apply_proxy_env(proxy_url: str) -> bool:
     log.info("PROXY enabled host=%s scheme=%s", proxy_host_for_log(proxy_url), scheme)
     return True
 
+
+def fetch_proxy_list(api_url: str, limit: int = 50,
+                     timeout: float = 15.0) -> list[str]:
+    """Fetch host:port lines from a free-proxy list API.
+
+    Accepts plain ``ip:port`` lines or full proxy URLs. Returns normalized
+    ``http://ip:port`` URLs, capped at ``limit``. Never raises.
+    """
+    api_url = (api_url or "").strip()
+    if not api_url:
+        return []
+    try:
+        import httpx
+        text = httpx.get(api_url, timeout=timeout, follow_redirects=True).text
+    except Exception as exc:  # noqa: BLE001 - optional feature, never block
+        log.warning("PROXY list fetch failed: %r", exc)
+        return []
+    out: list[str] = []
+    for line in text.splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or ":" not in line:
+            continue
+        url = line if line.startswith(("http://", "https://", "socks5://",
+                                      "socks5h://")) else f"http://{line}"
+        if is_valid_proxy(url):
+            out.append(url)
+        if len(out) >= max(1, limit):
+            break
+    log.info("PROXY list fetched count=%d from %s", len(out),
+             api_url.split("?")[0])
+    return out
+
 # Upstream bug (installed instaharvest-v2): several modules call bare
 # ``build_request_headers(...)`` without importing it — the real function
 # lives in ``instaharvest_v2.http_utils``. Symptom: NameError on GraphQL /
@@ -277,9 +309,32 @@ class InstagramAdapter:
                 return Instagram()
         return Instagram()
 
+    @staticmethod
+    def _apply_proxies(ig: Any, proxy_url: str = "", proxy_api_url: str = "",
+                       proxy_api_limit: int = 50) -> None:
+        """Attach one proxy or a free-proxy list to the library client."""
+        url = (proxy_url or "").strip()
+        if url:
+            try:
+                ig.add_proxy(url)
+                log.info("PROXY attached host=%s", proxy_host_for_log(url))
+            except Exception as exc:  # noqa: BLE001 - proxy is best-effort
+                log.warning("PROXY add_proxy failed: %r", exc)
+            return
+        api = (proxy_api_url or "").strip()
+        if api:
+            proxies = fetch_proxy_list(api, limit=proxy_api_limit)
+            if proxies:
+                try:
+                    ig.add_proxies(proxies)
+                    log.info("PROXY attached count=%d from list", len(proxies))
+                except Exception as exc:  # noqa: BLE001
+                    log.warning("PROXY add_proxies failed: %r", exc)
+
     def load_session(self, *, username: str = "", password: str = "",
                       session_blob: str = "", env_cookies: dict | None = None,
-                      proxy_url: str = "") -> Any:
+                      proxy_url: str = "", proxy_api_url: str = "",
+                      proxy_api_limit: int = 50) -> Any:
         """Restore session without persisting anything outside /tmp.
 
         Precedence: INSTAGRAM_SESSION blob (raw/base64 session.json) >
@@ -305,6 +360,8 @@ class InstagramAdapter:
                     else:  # older API: Instagram.from_session_file
                         from instaharvest_v2 import Instagram as IG
                         ig = IG.from_session_file(self.session_file)
+                    self._apply_proxies(ig, proxy_url, proxy_api_url,
+                                        proxy_api_limit)
                     log.info("AUTH session restored from INSTAGRAM_SESSION blob")
                     return self._validated(ig)
                 except Exception as exc:
@@ -314,15 +371,16 @@ class InstagramAdapter:
         try:
             from instaharvest_v2 import Instagram as IG
             if os.environ.get("SESSION_ID"):
-                # NOTE: from_env() builds its own client, bypassing the
-                # proxy ctor param; the HTTP(S)_PROXY/ALL_PROXY env fallback
-                # (applied in create_client) still routes it when PROXY_URL set.
+                # from_env() builds its own client, so attach proxies to the
+                # instance after creation (add_proxy/add_proxies).
                 ig = IG.from_env()
+                self._apply_proxies(ig, proxy_url, proxy_api_url, proxy_api_limit)
                 log.info("AUTH session loaded via from_env cookies")
                 return self._validated(ig)
         except Exception as exc:
             log.warning("AUTH from_env failed: %r", exc)
         if username and password:
+            self._apply_proxies(ig, proxy_url, proxy_api_url, proxy_api_limit)
             # Additive TOTP 2FA: no seed -> plain login (unchanged).
             # Seed set -> just-in-time code + single fresh retry on TwoFactorRequired.
             _totp.login_with_totp_retry(ig, username, password)

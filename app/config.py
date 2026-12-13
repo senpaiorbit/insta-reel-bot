@@ -67,6 +67,10 @@ class Settings(BaseSettings):
 
     # Proxy (optional): empty means direct connection.
     PROXY_URL: str = ""  # e.g. http://user:pass@host:port or socks5h://host:port — empty means direct
+    # Free proxy list (optional): when PROXY_URL is empty, fetch host:port
+    # lines from this URL and let the library rotate through them.
+    PROXY_API_URL: str = ""  # e.g. https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt
+    PROXY_API_LIMIT: int = 50  # max proxies to load from the list
 
     # Telegram logs (optional, off by default).
     TELEGRAM_ENABLED: bool = False
