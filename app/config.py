@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     # API protection (UptimeRobot -> POST /upload)
     UPLOAD_SECRET: str = "change-me"
 
+    # Internal auto-upload scheduler: hits this service's own /upload
+    # endpoint at a random interval inside [MIN_SEC, MAX_SEC].
+    AUTO_UPLOAD_ENABLED: bool = True
+    AUTO_UPLOAD_MIN_SEC: int = 600   # 10 minutes
+    AUTO_UPLOAD_MAX_SEC: int = 3600  # 1 hour
+    AUTO_UPLOAD_TIMEOUT_SEC: int = 900  # self-HTTP request timeout
+    AUTO_UPLOAD_CAPTION: str = ""  # optional fixed caption for scheduled runs
+
     # Pipeline tuning
     REEL_FETCH_COUNT: int = 30
     MAX_UPLOADS_PER_RUN: int = 1

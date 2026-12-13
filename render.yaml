@@ -15,6 +15,22 @@ services:
         sync: false
       - key: INSTAGRAM_SESSION
         sync: false
+      - key: SESSION_ID
+        sync: false
+      - key: CSRF_TOKEN
+        sync: false
+      - key: DS_USER_ID
+        sync: false
+      - key: MID
+        sync: false
+      - key: IG_DID
+        sync: false
+      - key: DATR
+        sync: false
+      - key: RUR
+        sync: false
+      - key: USER_AGENT
+        sync: false
       - key: DESTINATION_USERNAME
         sync: false
       - key: TURSO_DATABASE_URL
@@ -23,6 +39,16 @@ services:
         sync: false
       - key: UPLOAD_SECRET
         generateValue: true
+      - key: AUTO_UPLOAD_ENABLED
+        value: true
+      - key: AUTO_UPLOAD_MIN_SEC
+        value: 600
+      - key: AUTO_UPLOAD_MAX_SEC
+        value: 3600
+      - key: AUTO_UPLOAD_TIMEOUT_SEC
+        value: 900
+      - key: AUTO_UPLOAD_CAPTION
+        sync: false
       - key: REEL_FETCH_COUNT
         value: 30
       - key: COVER_MODE

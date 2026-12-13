@@ -52,6 +52,14 @@ def resolve_caption(pick, template: str) -> tuple[str, bool]:
     return rendered, False
 
 
+def resolve_caption_for_run(pick, template: str,
+                            override: str | None = None) -> tuple[str, bool]:
+    """Explicit ?caption= override wins; else source caption / template."""
+    if override and override.strip():
+        return override.strip()[:2200], False
+    return resolve_caption(pick, template)
+
+
 def _resolve_comment_text(settings, comment_override: str | None = None) -> str:
     """Own-comment text for this run: explicit ?comment= wins, else env."""
     if comment_override and comment_override.strip():
@@ -64,7 +72,8 @@ def _resolve_comment_text(settings, comment_override: str | None = None) -> str:
 def run_once(*, settings, db, adapter, hide_counts: bool | None = None,
              cover_url_override: str | None = None,
              notify_override: bool | None = None,
-             comment_override: str | None = None) -> dict:
+             comment_override: str | None = None,
+             caption_override: str | None = None) -> dict:
     t0 = time.time()
     run_id = repo.start_run(db)
     _safe_notify(settings, f"▶️ run #{run_id} started", notify_override)
@@ -121,7 +130,8 @@ def run_once(*, settings, db, adapter, hide_counts: bool | None = None,
                                     run_id=run_id, t0=t0, hide_counts=hide,
                                     cover_url_override=cover_url_override,
                                     notify_override=notify_override,
-                                    comment_override=comment_override)
+                                    comment_override=comment_override,
+                                    caption_override=caption_override)
             return result
 
         repo.finish_run(db, run_id, "no_new_reel" if not last_error else "failed",
@@ -148,7 +158,8 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
                    run_id: int, t0: float, hide_counts: bool,
                    cover_url_override: str | None = None,
                    notify_override: bool | None = None,
-                   comment_override: str | None = None) -> dict:
+                   comment_override: str | None = None,
+                   caption_override: str | None = None) -> dict:
     """Download -> cover -> upload -> COMPLETED for a resolved candidate."""
     video_path = None
     cover_label = ""
@@ -173,8 +184,12 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
         log.info("COVER selected=%s", cover_label)
         activity.emit(f"COVER selected={cover_label}")
 
-        caption, copied = resolve_caption(pick, settings.REEL_CAPTION)
-        activity.emit(f"CAPTION {'copied original' if copied else 'template fallback'}")
+        overridden = bool(caption_override and caption_override.strip())
+        caption, copied = resolve_caption_for_run(
+            pick, settings.REEL_CAPTION, caption_override)
+        activity.emit("CAPTION " + ("overridden by ?caption=" if overridden
+                                    else ("copied original" if copied
+                                          else "template fallback")))
         # SHARE_TO_FEED (default True): reel preview also appears in the
         # profile grid / post count. False = Reels tab only.
         share = getattr(settings, "SHARE_TO_FEED", True)
@@ -217,6 +232,7 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
             "destination_media_id": dest_pk,
             "cover": cover_label,
             "caption_copied": copied,
+            "caption_override": bool(caption_override and caption_override.strip()),
             "like_hidden": hide_counts,
             "shared_to_feed": bool(share),
             "comment_id": comment_id,

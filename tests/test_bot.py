@@ -256,7 +256,12 @@ def test_resolve_caption_prefers_original():
 
 
 def test_compat_patch_never_raises_without_library():
-    # instaharvest-v2 is not installed here (Termux) — patch must no-op.
+    # This test covers the absent-library no-op. When the library is
+    # installed (the normal requirements.txt case) the patch is expected to
+    # run, so skip rather than assert the no-op path.
+    import importlib.util
+    if importlib.util.find_spec("instaharvest_v2") is not None:
+        pytest.skip("instaharvest-v2 installed; no-op path not applicable")
     from app.instagram import adapter
     assert adapter.patch_missing_library_imports() == 0
 
@@ -402,7 +407,10 @@ def test_run_archive_only_pk_unknown(db):
     res = run_archive(settings=_archive_settings(), db=db,
                       adapter=_FakeArchiveAdapter({}),
                       min_age_hr=24, max_views=900, only_pk="pk-nope")
-    assert res["checked"] == 0 and res["archived_count"] == 0
+    # only_pk for a post the bot never tracked is still attempted as an
+    # untracked manual post; unknown views means it is skipped, not archived.
+    assert res["checked"] == 1 and res["archived_count"] == 0
+    assert res["skipped"][0]["reason"] == "views_unknown"
 
 
 def test_run_archive_dry_run_archives_nothing(db):
@@ -506,3 +514,89 @@ def test_archive_media_raises_when_all_shapes_fail():
     with _pt.raises(RuntimeError):
         adapter.archive_media("123")
     assert len(calls) == 3
+
+
+# ---------- internal auto-upload scheduler ----------
+
+def _sched_settings(**kw):
+    from types import SimpleNamespace
+    base = dict(AUTO_UPLOAD_ENABLED=True, AUTO_UPLOAD_MIN_SEC=600,
+                AUTO_UPLOAD_MAX_SEC=3600, AUTO_UPLOAD_CAPTION="",
+                UPLOAD_SECRET="s3cret")
+    base.update(kw)
+    return SimpleNamespace(**base)
+
+
+def test_scheduler_delay_within_bounds():
+    from app import scheduler
+    s = _sched_settings()
+    for _ in range(300):
+        assert 600 <= scheduler.next_delay(s) <= 3600
+
+
+def test_scheduler_delay_inverted_bounds_use_min():
+    from app import scheduler
+    s = _sched_settings(AUTO_UPLOAD_MIN_SEC=3600, AUTO_UPLOAD_MAX_SEC=600)
+    assert scheduler.next_delay(s) == 3600
+
+
+def test_scheduler_build_url(monkeypatch):
+    from app import scheduler
+    monkeypatch.setenv("PORT", "12345")
+    url = scheduler.build_upload_url(_sched_settings())
+    assert url.startswith("http://127.0.0.1:12345/upload?")
+    assert "token=s3cret" in url
+    assert "caption=" not in url
+
+
+def test_scheduler_build_url_includes_caption(monkeypatch):
+    from app import scheduler
+    monkeypatch.setenv("PORT", "12345")
+    url = scheduler.build_upload_url(
+        _sched_settings(AUTO_UPLOAD_CAPTION="hello world"))
+    assert "caption=hello+world" in url
+
+
+def test_scheduler_disabled_returns_none():
+    from app import scheduler
+    assert scheduler.start(_sched_settings(AUTO_UPLOAD_ENABLED=False)) is None
+
+
+def test_scheduler_hit_upload_posts_to_own_endpoint(monkeypatch):
+    from app import scheduler
+
+    seen = {}
+
+    class FakeResp:
+        status = 200
+
+        def read(self, n=-1):
+            return b'{"status":"success"}'
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def fake_urlopen(req, timeout=None):
+        seen["url"] = req.full_url
+        seen["method"] = req.get_method()
+        return FakeResp()
+
+    monkeypatch.setenv("PORT", "12345")
+    monkeypatch.setattr(scheduler.urllib.request, "urlopen", fake_urlopen)
+    scheduler._hit_upload(_sched_settings())
+    assert seen["url"].startswith("http://127.0.0.1:12345/upload?")
+    assert "token=s3cret" in seen["url"]
+    assert seen["method"] == "POST"
+
+
+def test_caption_override_wins_over_source():
+    from app.worker import resolve_caption_for_run
+    pick = ReelCandidate(source_media_id="1", shortcode="ABC", username="u",
+                         caption_text="source caption")
+    caption, copied = resolve_caption_for_run(pick, "tmpl", "  my title  ")
+    assert caption == "my title" and copied is False
+    caption2, copied2 = resolve_caption_for_run(pick, "tmpl", "   ")
+    assert caption2 == "source caption" and copied2 is True

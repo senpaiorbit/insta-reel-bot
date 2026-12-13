@@ -15,6 +15,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 from app import activity
 from app import live_page
+from app import scheduler
 from app.config import get_settings
 from app.database import repository as repo
 from app.database.db import TursoClient
@@ -56,7 +57,12 @@ async def lifespan(app: FastAPI):
         log.info("STARTUP schema ready")
     except Exception as exc:
         log.error("STARTUP schema init failed (will retry per-request): %r", exc)
+    try:
+        scheduler.start(settings)
+    except Exception as exc:  # noqa: BLE001 - scheduler must never block startup
+        log.warning("STARTUP auto-upload scheduler skipped: %r", exc)
     yield
+    scheduler.stop()
     try:  # shutdown: close the global TursoClient best-effort
         global _db
         _db_local, _db = _db, None
@@ -168,6 +174,20 @@ def api_activity(token: str | None = None,
     return {"events": activity.recent(), "last_run": info.get("last_run"),
             "processed_completed": info.get("processed_completed"),
             "service_time": time.strftime("%H:%M:%S")}
+
+
+@app.get("/api/scheduler")
+def api_scheduler(token: str | None = None,
+                  authorization: str | None = Header(default=None)):
+    """Internal auto-upload scheduler status. Token-gated."""
+    if not _authorized(authorization, token):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    return {
+        "enabled": bool(settings.AUTO_UPLOAD_ENABLED),
+        "running": scheduler.is_running(),
+        "min_sec": settings.AUTO_UPLOAD_MIN_SEC,
+        "max_sec": settings.AUTO_UPLOAD_MAX_SEC,
+    }
 
 
 @app.api_route("/turso_check", methods=["GET", "POST"])
@@ -465,6 +485,7 @@ def upload(token: str | None = None,
            hide_like: str | None = None,
            cover_url: str | None = None,
            comment: str | None = None,
+           caption: str | None = None,
            logbot: str | None = None,
            authorization: str | None = Header(default=None)):
     """Trigger one upload cycle. GET works from a browser address bar.
@@ -474,9 +495,11 @@ def upload(token: str | None = None,
     /tmp/covers until the URL changes (overrides COVER_MODE when set).
     comment: optional per-upload comment text; falls back to COMMENT_TEXT
     env (gated by COMMENT_ENABLED) when absent.
+    caption: optional per-upload caption/title; overrides the copied source
+    caption and the REEL_CAPTION template for this run only.
     logbot: 1 forces a Telegram log for this run, 0 silences it
     (absent = global TELEGRAM_ENABLED wins).
-    Example: /upload?token=SECRET&logbot=1."""
+    Example: /upload?token=SECRET&caption=hello&logbot=1."""
     if not _authorized(authorization, token):
         raise HTTPException(status_code=401, detail="unauthorized")
     hide = parse_hide_like(hide_like, settings.HIDE_LIKE_VIEW_COUNTS)
@@ -513,11 +536,17 @@ def upload(token: str | None = None,
         comment_override = (comment.strip()
                             if comment and comment.strip()
                             else None)
+        # Per-upload ?caption= overrides the copied/template caption for
+        # this run only (explicit pass-through, no global mutation).
+        caption_override = (caption.strip()
+                            if caption and caption.strip()
+                            else None)
         result = run_once(settings=settings, db=db, adapter=adapter,
                           hide_counts=hide,
                           cover_url_override=cover_override,
                           notify_override=parse_logbot(logbot),
-                          comment_override=comment_override)
+                          comment_override=comment_override,
+                          caption_override=caption_override)
         code = 200 if result.get("status") in ("success", "no_new_reel") else 500
         return JSONResponse(result, status_code=code)
     except Exception as exc:

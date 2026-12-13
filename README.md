@@ -2,10 +2,13 @@
 
 [![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://render.com/deploy?repo=https://github.com/senpaiorbit/insta-reel-bot)
 
-Production-ready Python service. Three UptimeRobot monitors drive it: a
-5-minute `/ping` keep-alive (beats Render Free sleep), a scheduled
-`/upload` that posts one new Reel per hit, and a daily `/archive` that
-archives flops (older than 24h, under 900 views).
+Production-ready Python service. An **internal scheduler** hits the
+service's own `/upload` endpoint at a random interval between
+`AUTO_UPLOAD_MIN_SEC` and `AUTO_UPLOAD_MAX_SEC` (default **10 min .. 1
+hour**) and posts one new Reel per hit. `/upload` still works as a
+manual/external trigger. A daily `/archive` archives flops (older than
+24h, under 900 views). An external keep-alive monitor (cron-job.org on
+`/health`, or `/ping`) keeps Render Free awake 24/7.
 
 ## One-click deploy
 
@@ -48,21 +51,23 @@ archives flops (older than 24h, under 900 views).
 4. **Env vars on Render** (see `.env.example`): `INSTAGRAM_*`, `DESTINATION_USERNAME`, `TURSO_*`, `UPLOAD_SECRET`, `REEL_FETCH_COUNT=30`, `COVER_MODE`, `HIDE_LIKE_VIEW_COUNTS=true`, `LOG_LEVEL`.
 5. **Covers**: drop `.png/.jpg/.jpeg/.webp` files into `/cover/` (GitHub web UI → Add file → Upload files).
 6. **Deploy**: Render → New → Web Service → select repo. Build `pip install -r requirements.txt`, start `uvicorn app.main:app --host 0.0.0.0 --port $PORT`, health check `/health`. Or push `render.yaml` (Blueprint).
-7. **UptimeRobot — THREE monitors:**
-   - **Keep-alive** (beats Render Free's ~15 min sleep): HTTP(s), URL
-     `https://<service>.onrender.com/ping`, interval **5 minutes**.
-     Ultra-light: no DB, no Instagram, instant response.
-   - **Auto-upload** (your schedule): HTTP(s), URL
-     `https://<service>.onrender.com/upload?token=<UPLOAD_SECRET>&hide_like=1`,
-     method GET or POST, interval per desired cadence (e.g. 120–300 min).
-     Each hit uploads **at most one** reel (`MAX_UPLOADS_PER_RUN=1`).
-   - **Auto-archive** (daily cleanup): HTTP(s), URL
+7. **Scheduling:**
+   - **Internal auto-upload** (built in): a daemon thread hits the
+     service's own `/upload` at a random interval between
+     `AUTO_UPLOAD_MIN_SEC` (600 = 10 min) and `AUTO_UPLOAD_MAX_SEC`
+     (3600 = 1 hour). No external cron is needed for uploads. Each hit
+     uploads **at most one** reel (`MAX_UPLOADS_PER_RUN=1`).
+   - **Keep-alive** (beats Render Free's ~15 min sleep): external monitor
+     (cron-job.org or UptimeRobot) on `https://<service>.onrender.com/health`
+     (or `/ping`), interval **5 minutes**. Ultra-light: no DB, no Instagram.
+   - **Auto-archive** (daily cleanup, optional): external monitor on
      `https://<service>.onrender.com/archive?token=<UPLOAD_SECRET>`,
      method GET or POST, interval **24 hours**.
      Archives reels older than 24h with under 900 views (owner-only,
      reversible in the Instagram app). Popular, unreadable, and
      already-archived reels are skipped.
-   Keep them separate so wake-up pings never trigger uploads or archives.
+   Keep the keep-alive and archive monitors separate so wake-up pings
+   never trigger uploads or archives.
 8. **Test**: `GET /health` → `{"status":"ok"}`; `GET /upload?token=<UPLOAD_SECRET>` → `success` / `no_new_reel` / `busy` / `failed`; `GET /archive?token=<UPLOAD_SECRET>` → `{"status":"ok","checked":0,...}` (nothing old enough yet).
 
 ## Simple auth + live log
@@ -78,8 +83,10 @@ Full example: `/upload?token=<SECRET>&hide_like=1`.
 
 Captions: the source Reel's original caption is copied verbatim (up to 2200
 chars). If the source has no caption, `REEL_CAPTION` is used as a template
-(`{username}`, `{shortcode}`). The success response reports
-`"caption_copied": true/false` and `"like_hidden": true/false`.
+(`{username}`, `{shortcode}`). Override the caption for one run with
+`&caption=<URL-encoded text>`; scheduled runs use `AUTO_UPLOAD_CAPTION` when
+set. The success response reports `"caption_copied"`, `"caption_override"`
+and `"like_hidden"`.
 
 Watch runs live in your browser: `https://<service>.onrender.com/live?token=<UPLOAD_SECRET>`
 shows the latest run counters plus a streaming activity tail.
@@ -100,6 +107,11 @@ but don't share the bookmarked link publicly.
 | `TURSO_DATABASE_URL` | ✅ | — | `libsql://…` |
 | `TURSO_AUTH_TOKEN` | ✅ | — | Turso token |
 | `UPLOAD_SECRET` | ✅ | — | Secret for `/upload` + `/archive` (header or `?token=`) and `/live` |
+| `AUTO_UPLOAD_ENABLED` | — | true | Internal scheduler that hits own `/upload` |
+| `AUTO_UPLOAD_MIN_SEC` | — | 600 | Minimum random delay (10 min) |
+| `AUTO_UPLOAD_MAX_SEC` | — | 3600 | Maximum random delay (1 hour) |
+| `AUTO_UPLOAD_TIMEOUT_SEC` | — | 900 | Self-HTTP request timeout |
+| `AUTO_UPLOAD_CAPTION` | — | — | Fixed caption for scheduled runs (empty = copy source) |
 | `REEL_FETCH_COUNT` | — | 30 | Candidates per run |
 | `HIDE_LIKE_VIEW_COUNTS` | — | true | Default for hiding counts; `hide_like` overrides per run |
 | `SHARE_TO_FEED` | — | true | Share reel preview to profile grid/feed (`false` = Reels tab only) |
