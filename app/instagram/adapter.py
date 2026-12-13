@@ -391,6 +391,31 @@ class InstagramAdapter:
             if cand:
                 out.append(cand)
         log.info("DISCOVERY found=%d usable=%d", len(items), len(out))
+        if not out:
+            out = self._timeline_fallback(count)
+        return out
+
+    def _timeline_fallback(self, count: int) -> list[ReelCandidate]:
+        """Home-timeline fallback when the Reels feed is empty/rate-limited.
+
+        The timeline mixes feed posts and clips; keep only video/clip items.
+        Video URLs are resolved later by ensure_video_url().
+        """
+        try:
+            raw = self._ig.feed.get_timeline(count=count)
+        except Exception as exc:  # noqa: BLE001 - fallback must never raise
+            log.warning("DISCOVERY timeline fallback failed: %r", exc)
+            return []
+        posts = (raw.get("posts", raw.get("items", []))
+                 if isinstance(raw, dict) else [])
+        out: list[ReelCandidate] = []
+        for entry in posts[:count]:
+            cand = normalize_reel(entry)
+            if cand and is_reel_video(cand):
+                out.append(cand)
+        log.info("DISCOVERY timeline fallback usable=%d", len(out))
+        from app import activity as _act
+        _act.emit(f"DISCOVERY reels feed empty, timeline fallback usable={len(out)}")
         return out
 
     # -- video url fallback ------------------------------------------------

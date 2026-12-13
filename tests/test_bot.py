@@ -592,6 +592,29 @@ def test_scheduler_hit_upload_posts_to_own_endpoint(monkeypatch):
     assert seen["method"] == "POST"
 
 
+def test_get_reels_timeline_fallback():
+    from app.instagram.adapter import build_adapter
+
+    class FakeFeed:
+        def get_reels_feed(self, count=20, cursor=None):
+            return {"posts": [], "has_next": False, "end_cursor": None, "count": 0}
+
+        def get_timeline(self, count=20):
+            return {"posts": [
+                {"pk": "111", "code": "C1", "media_type": 2,
+                 "product_type": "clips", "user": {"username": "u"}},
+                {"pk": "222", "code": "C2", "media_type": 1,
+                 "product_type": "feed", "user": {"username": "u"}},
+            ], "has_next": False}
+
+    class FakeIG:
+        feed = FakeFeed()
+
+    adapter = build_adapter(session_factory=lambda: FakeIG())
+    out = adapter.get_reels(count=10)
+    assert [c.source_media_id for c in out] == ["111"]
+
+
 def test_caption_override_wins_over_source():
     from app.worker import resolve_caption_for_run
     pick = ReelCandidate(source_media_id="1", shortcode="ABC", username="u",
