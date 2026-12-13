@@ -596,23 +596,35 @@ def test_get_reels_timeline_fallback():
     from app.instagram.adapter import build_adapter
 
     class FakeFeed:
+        def __init__(self):
+            self.pages = [
+                {"posts": [
+                    {"pk": "111", "code": "C1", "media_type": 2,
+                     "product_type": "clips", "user": {"username": "u"}},
+                    {"pk": "222", "code": "C2", "media_type": 1,
+                     "product_type": "feed", "user": {"username": "u"}},
+                ], "has_next": True, "end_cursor": "c1"},
+                {"posts": [
+                    {"pk": "333", "code": "C3", "media_type": 2,
+                     "product_type": "clips", "user": {"username": "u"}},
+                ], "has_next": False, "end_cursor": None},
+            ]
+            self.calls = 0
+
         def get_reels_feed(self, count=20, cursor=None):
             return {"posts": [], "has_next": False, "end_cursor": None, "count": 0}
 
-        def get_timeline(self, count=20):
-            return {"posts": [
-                {"pk": "111", "code": "C1", "media_type": 2,
-                 "product_type": "clips", "user": {"username": "u"}},
-                {"pk": "222", "code": "C2", "media_type": 1,
-                 "product_type": "feed", "user": {"username": "u"}},
-            ], "has_next": False}
+        def get_timeline(self, count=20, cursor=None):
+            page = self.pages[min(self.calls, len(self.pages) - 1)]
+            self.calls += 1
+            return page
 
     class FakeIG:
         feed = FakeFeed()
 
     adapter = build_adapter(session_factory=lambda: FakeIG())
     out = adapter.get_reels(count=10)
-    assert [c.source_media_id for c in out] == ["111"]
+    assert [c.source_media_id for c in out] == ["111", "333"]
 
 
 def test_caption_override_wins_over_source():

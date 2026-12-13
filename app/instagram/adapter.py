@@ -457,20 +457,31 @@ class InstagramAdapter:
         """Home-timeline fallback when the Reels feed is empty/rate-limited.
 
         The timeline mixes feed posts and clips; keep only video/clip items.
+        Paginates up to 3 pages so a page full of photos still yields reels.
         Video URLs are resolved later by ensure_video_url().
         """
-        try:
-            raw = self._ig.feed.get_timeline(count=count)
-        except Exception as exc:  # noqa: BLE001 - fallback must never raise
-            log.warning("DISCOVERY timeline fallback failed: %r", exc)
-            return []
-        posts = (raw.get("posts", raw.get("items", []))
-                 if isinstance(raw, dict) else [])
         out: list[ReelCandidate] = []
-        for entry in posts[:count]:
-            cand = normalize_reel(entry)
-            if cand and is_reel_video(cand):
-                out.append(cand)
+        seen: set[str] = set()
+        cursor = None
+        for page_no in range(3):
+            try:
+                raw = self._ig.feed.get_timeline(count=count, cursor=cursor)
+            except Exception as exc:  # noqa: BLE001 - fallback must never raise
+                log.warning("DISCOVERY timeline fallback page=%d failed: %r",
+                            page_no, exc)
+                break
+            posts = (raw.get("posts", raw.get("items", []))
+                     if isinstance(raw, dict) else [])
+            for entry in posts:
+                cand = normalize_reel(entry)
+                if cand and is_reel_video(cand) and cand.source_media_id not in seen:
+                    seen.add(cand.source_media_id)
+                    out.append(cand)
+            if len(out) >= count or not isinstance(raw, dict):
+                break
+            cursor = raw.get("end_cursor") or raw.get("next_max_id")
+            if not cursor or not raw.get("has_next", True):
+                break
         log.info("DISCOVERY timeline fallback usable=%d", len(out))
         from app import activity as _act
         _act.emit(f"DISCOVERY reels feed empty, timeline fallback usable={len(out)}")
