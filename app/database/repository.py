@@ -33,8 +33,12 @@ def init_schema(db) -> None:
     for stmt in (
         "ALTER TABLE processed_reels ADD COLUMN archived INTEGER NOT NULL DEFAULT 0",
         "ALTER TABLE processed_reels ADD COLUMN archived_at TEXT",
+        "ALTER TABLE processed_reels ADD COLUMN video_hash TEXT",
         "CREATE INDEX IF NOT EXISTS idx_processed_reels_archive"
         " ON processed_reels(status, archived, completed_at)",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_processed_hash"
+        " ON processed_reels(video_hash, destination_account)"
+        " WHERE video_hash IS NOT NULL AND video_hash != ''",
     ):
         try:
             db.execute(stmt)
@@ -153,14 +157,17 @@ def try_claim_reel(db, *, source_media_id: str, shortcode: str = "",
 
 
 def mark_status(db, source_media_id: str, destination_account: str, status: str,
-                destination_media_id: str = "", error: str = "") -> None:
+                destination_media_id: str = "", error: str = "",
+                video_hash: str = "") -> None:
     now = utcnow()
     if status == TERMINAL_OK:
         db.execute(
             "UPDATE processed_reels SET status='COMPLETED', destination_media_id=?,"
-            " last_error='', updated_at=?, completed_at=? WHERE source_media_id=?"
-            " AND destination_account=?",
-            (destination_media_id, now, now, source_media_id, destination_account),
+            " last_error='', updated_at=?, completed_at=?,"
+            " video_hash=COALESCE(NULLIF(?, ''), video_hash)"
+            " WHERE source_media_id=? AND destination_account=?",
+            (destination_media_id, now, now, video_hash, source_media_id,
+             destination_account),
         )
     else:
         db.execute(
@@ -168,6 +175,39 @@ def mark_status(db, source_media_id: str, destination_account: str, status: str,
             " WHERE source_media_id=? AND destination_account=?",
             (status, (error or "")[:2000], now, source_media_id, destination_account),
         )
+
+
+def completed_by_hash(db, video_hash: str, destination_account: str,
+                      exclude_source_media_id: str = "") -> str:
+    """Return the destination pk of a COMPLETED upload with this content hash."""
+    if not video_hash:
+        return ""
+    q = ("SELECT destination_media_id FROM processed_reels"
+         " WHERE video_hash=? AND destination_account=? AND status='COMPLETED'"
+         " AND destination_media_id IS NOT NULL AND destination_media_id != ''")
+    args: list = [video_hash, destination_account]
+    if exclude_source_media_id:
+        q += " AND source_media_id != ?"
+        args.append(exclude_source_media_id)
+    q += " LIMIT 1"
+    rows = db.query_dicts(q, tuple(args))
+    return str(rows[0]["destination_media_id"]) if rows else ""
+
+
+def set_video_hash(db, source_media_id: str, destination_account: str,
+                   video_hash: str) -> bool:
+    """Store the content hash. False means another row already owns it."""
+    if not video_hash:
+        return True
+    try:
+        db.execute(
+            "UPDATE processed_reels SET video_hash=?, updated_at=?"
+            " WHERE source_media_id=? AND destination_account=?",
+            (video_hash, utcnow(), source_media_id, destination_account),
+        )
+        return True
+    except Exception:  # unique idx_processed_hash conflict
+        return False
 
 
 # ---------------- bot_runs ----------------

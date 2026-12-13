@@ -53,6 +53,26 @@ def test_insert_and_duplicate(db):
     assert not ok3 and reason3 == "duplicate"
 
 
+def test_hash_dedup_by_content(db):
+    repo.try_claim_reel(db, source_media_id="a1", destination_account="dest")
+    repo.mark_status(db, "a1", "dest", "COMPLETED",
+                     destination_media_id="999", video_hash="hash-1")
+    assert repo.completed_by_hash(db, "hash-1", "dest") == "999"
+    # another source id with identical bytes must resolve to the same upload
+    repo.try_claim_reel(db, source_media_id="a2", destination_account="dest")
+    assert repo.completed_by_hash(db, "hash-1", "dest",
+                                  exclude_source_media_id="a2") == "999"
+    # the unique index stops a second row from owning the same hash
+    assert repo.set_video_hash(db, "a2", "dest", "hash-1") is False
+
+
+def test_hash_dedup_ignores_empty(db):
+    for mid in ("b1", "b2", "b3"):
+        repo.try_claim_reel(db, source_media_id=mid, destination_account="dest")
+        assert repo.set_video_hash(db, mid, "dest", "") is True
+    assert repo.completed_by_hash(db, "", "dest") == ""
+
+
 def test_different_destination_account(db):
     repo.try_claim_reel(db, source_media_id="111", destination_account="a")
     repo.mark_status(db, "111", "a", "COMPLETED", destination_media_id="1")

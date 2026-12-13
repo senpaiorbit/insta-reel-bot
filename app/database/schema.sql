@@ -20,9 +20,13 @@ CREATE TABLE IF NOT EXISTS processed_reels (
     completed_at TEXT,
     archived INTEGER NOT NULL DEFAULT 0,
     archived_at TEXT,
+    video_hash TEXT,
     UNIQUE(source_media_id, destination_account)
 );
 CREATE INDEX IF NOT EXISTS idx_processed_status ON processed_reels(status, updated_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_processed_hash
+    ON processed_reels(video_hash, destination_account)
+    WHERE video_hash IS NOT NULL AND video_hash != '';
 
 CREATE TABLE IF NOT EXISTS bot_runs (
     id INTEGER PRIMARY KEY AUTOINCREMENT,

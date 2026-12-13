@@ -14,6 +14,7 @@ fallback when empty); like/view counts are hidden unless disabled.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 
@@ -33,6 +34,14 @@ def _safe_notify(settings, text: str, override: bool | None) -> None:
         _notify(settings, text, force=override)
     except Exception as exc:  # noqa: BLE001 - notify must never raise
         log.warning("NOTIFY suppressed: %r", exc)
+
+
+def _sha256_file(path: str) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            h.update(chunk)
+    return h.hexdigest()
 
 # Max per-run video-URL resolutions (each costs Instagram API calls).
 MAX_RESOLVE_ATTEMPTS = 5
@@ -132,6 +141,8 @@ def run_once(*, settings, db, adapter, hide_counts: bool | None = None,
                                     notify_override=notify_override,
                                     comment_override=comment_override,
                                     caption_override=caption_override)
+            if isinstance(result, dict) and result.get("status") == "duplicate":
+                continue  # identical content already uploaded; try next
             return result
 
         repo.finish_run(db, run_id, "no_new_reel" if not last_error else "failed",
@@ -170,6 +181,30 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
             max_bytes=settings.MAX_VIDEO_BYTES)
         activity.emit(f"DOWNLOADED media_id={pick.source_media_id}")
 
+        # Content-hash dedup: the same video can surface under a different
+        # media id (reposts); never publish identical bytes twice.
+        video_hash = _sha256_file(video_path)
+        existing_pk = repo.completed_by_hash(
+            db, video_hash, dest, exclude_source_media_id=pick.source_media_id)
+        if existing_pk:
+            repo.mark_status(db, pick.source_media_id, dest, "COMPLETED",
+                             destination_media_id=existing_pk)
+            counters["reels_skipped"] += 1
+            activity.emit(f"DUPLICATE video already uploaded as {existing_pk}")
+            log.info("DUPLICATE media_id=%s hash=%s existing=%s",
+                     pick.source_media_id, video_hash[:12], existing_pk)
+            return {"status": "duplicate",
+                    "source_media_id": pick.source_media_id,
+                    "destination_media_id": existing_pk}
+        if not repo.set_video_hash(db, pick.source_media_id, dest, video_hash):
+            repo.mark_status(db, pick.source_media_id, dest, "COMPLETED")
+            counters["reels_skipped"] += 1
+            activity.emit("DUPLICATE video hash owned by another run")
+            log.info("DUPLICATE media_id=%s hash=%s (hash conflict)",
+                     pick.source_media_id, video_hash[:12])
+            return {"status": "duplicate",
+                    "source_media_id": pick.source_media_id}
+
         # COVER_URL env (or per-upload ?cover_url= override) wins over
         # COVER_MODE when set; downloaded once and cached until URL changes.
         effective_cover_url = (cover_url_override
@@ -200,7 +235,7 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
             caption=caption, duration=pick.duration,
             hide_counts=hide_counts, share_to_feed=bool(share))
         repo.mark_status(db, pick.source_media_id, dest, "COMPLETED",
-                         destination_media_id=dest_pk)
+                         destination_media_id=dest_pk, video_hash=video_hash)
         # Own comment + pin (additive, best-effort): explicit ?comment=
         # wins, else COMMENT_ENABLED + COMMENT_TEXT env. Never fails upload.
         comment_id = ""
