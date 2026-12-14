@@ -190,6 +190,7 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
                 pick.video_url, page_url=pick.page_url,
                 timeout=settings.HTTP_TIMEOUT_SEC,
                 max_bytes=settings.MAX_VIDEO_BYTES)
+            activity.emit("DOWNLOAD yt-dlp ok")
         except Exception as exc:  # noqa: BLE001 - fall back to direct GET
             log.warning("YTDLP failed, falling back to direct: %r", exc)
             activity.emit("DOWNLOAD yt-dlp failed, using direct GET")
