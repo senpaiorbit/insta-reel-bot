@@ -28,6 +28,8 @@ import os
 import time
 import urllib.parse
 
+from app import activity
+
 log = logging.getLogger(__name__)
 
 HIDE_COUNTS_SUPPORTED = True  # via like_and_view_counts_disabled on configure
@@ -95,6 +97,7 @@ def _ensure_audio_settings(cl) -> None:
 
     cl.private.post = post
     cl._audio_settings_patched = True
+    activity.emit("UPLOAD audio settings patched")
 
 
 def _upload_via_instagrapi(adapter, session_id: str, video_path: str,
@@ -156,6 +159,7 @@ def upload_reel(adapter, *, video_path: str, cover_path: str | None,
         except Exception as exc:  # noqa: BLE001 - fall back to web API
             log.warning("UPLOAD instagrapi failed, falling back to web API: %r", exc)
 
+    activity.emit("UPLOAD using web fallback")
     upload_api = adapter._ig.upload
     with open(video_path, "rb") as fh:
         video_data = fh.read()
