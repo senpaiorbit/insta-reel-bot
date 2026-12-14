@@ -73,6 +73,19 @@ def test_hash_dedup_ignores_empty(db):
     assert repo.completed_by_hash(db, "", "dest") == ""
 
 
+def test_filter_candidates_skips_owner():
+    cands = [
+        ReelCandidate(source_media_id="1", shortcode="a", username="wishingtonx_",
+                      media_type=2, video_url="http://x"),
+        ReelCandidate(source_media_id="2", shortcode="b", username="someoneelse",
+                      media_type=2, video_url="http://x"),
+    ]
+    elig, stats = filter_candidates(
+        cands, already_done=lambda m: False, skip_usernames={"wishingtonx_"})
+    assert [c.source_media_id for c in elig] == ["2"]
+    assert stats["reasons"].get("owner_skipped") == 1
+
+
 def test_different_destination_account(db):
     repo.try_claim_reel(db, source_media_id="111", destination_account="a")
     repo.mark_status(db, "111", "a", "COMPLETED", destination_media_id="1")

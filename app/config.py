@@ -22,6 +22,10 @@ class Settings(BaseSettings):
     DS_USER_ID: str = ""
     DESTINATION_USERNAME: str = ""
 
+    # Owner filter: never repost a reel whose owner is this account or listed.
+    SKIP_SELF: bool = True
+    SKIP_OWNER_USERNAMES: str = ""  # comma-separated extra owners to skip
+
     # Turso (ONLY persistent store)
     TURSO_DATABASE_URL: str = ""
     TURSO_AUTH_TOKEN: str = ""

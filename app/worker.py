@@ -98,9 +98,17 @@ def run_once(*, settings, db, adapter, hide_counts: bool | None = None,
         counters["reels_found"] = len(candidates)
         activity.emit(f"DISCOVERY found={len(candidates)}")
 
+        skip_usernames = set()
+        if getattr(settings, "SKIP_SELF", True):
+            skip_usernames.add(dest.lower())
+        for owner in (getattr(settings, "SKIP_OWNER_USERNAMES", "") or "").split(","):
+            owner = owner.strip().lstrip("@")
+            if owner:
+                skip_usernames.add(owner.lower())
         eligible, stats = filter_candidates(
             candidates,
             already_done=lambda mid: repo.is_completed(db, mid, dest),
+            skip_usernames=skip_usernames,
         )
         counters["reels_skipped"] = stats["skipped"]
         if not eligible:
