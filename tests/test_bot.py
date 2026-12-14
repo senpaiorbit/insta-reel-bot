@@ -86,6 +86,31 @@ def test_filter_candidates_skips_owner():
     assert stats["reasons"].get("owner_skipped") == 1
 
 
+def test_ensure_audio_settings_rewrites_upload_settings():
+    from app.instagram import uploader
+
+    class FakePost:
+        def __init__(self):
+            self.calls = []
+
+        def post(self, url, *args, **kwargs):
+            self.calls.append((url, kwargs.get("data")))
+            return {"ok": True}
+
+    class FakeClient:
+        def __init__(self):
+            self.private = FakePost()
+
+    cl = FakeClient()
+    uploader._ensure_audio_settings(cl)
+    payload = ('{"upload_setting_properties":{"video":'
+               '{"audio_bit_rate_bps":-1,"audio_codec_type":null}}}')
+    cl.private.post("https://i.instagram.com/upload_settings/abc", data=payload)
+    rewritten = cl.private.calls[-1][1]
+    assert '"audio_bit_rate_bps": 128000' in rewritten
+    assert '"audio_codec_type": "aac"' in rewritten
+
+
 def test_different_destination_account(db):
     repo.try_claim_reel(db, source_media_id="111", destination_account="a")
     repo.mark_status(db, "111", "a", "COMPLETED", destination_media_id="1")

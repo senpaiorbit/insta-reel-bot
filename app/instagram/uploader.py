@@ -23,6 +23,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import os
 import time
@@ -46,6 +47,8 @@ def _configure(handle, upload_id: str, caption: str, hide_counts: bool,
         "caption": caption,
         "source_type": "4",
         "clips_uses_original_audio": "1",
+        "audio_muted": "0",
+        "clips_audio_metadata": json.dumps({"original": {"volume_level": 1.0}}),
         # "1" = also share preview to feed/profile grid (post count goes
         # up); "0" = Reels tab only. Same wire param instagrapi sends for
         # clip_upload(show_preview_in_feed=...).
@@ -91,6 +94,7 @@ def _ensure_audio_settings(cl) -> None:
                         video["audio_bit_rate_bps"] = 128000
                         video["audio_codec_type"] = "aac"
                         kwargs["data"] = json.dumps(obj)
+                        activity.emit("UPLOAD audio settings rewritten")
                 except Exception:  # noqa: BLE001 - never break the upload
                     pass
         return original(url, *args, **kwargs)
@@ -106,21 +110,15 @@ def _upload_via_instagrapi(adapter, session_id: str, video_path: str,
     """Publish a Reel through the mobile private API (instagrapi).
 
     The web ``configure_to_clips`` endpoint is blocked from datacenter IPs
-    (empty HTML 200); the mobile API accepts the same session. Reuses the
-    adapter's cached client so discovery and upload share one login.
+    (empty HTML 200); the mobile API accepts the same session. A fresh client
+    is used so a rate-limited discovery client cannot force the web fallback.
     """
-    cl = None
+    from instagrapi import Client
+    cl = Client()
     try:
-        cl = adapter.mobile_client()
-    except Exception:  # noqa: BLE001 - fall back to a fresh client
-        cl = None
-    if cl is None:
-        from instagrapi import Client
-        cl = Client()
-        try:
-            cl.login_by_sessionid(session_id)
-        except Exception:
-            cl.login_by_sessionid(urllib.parse.unquote(session_id))
+        cl.login_by_sessionid(session_id)
+    except Exception:
+        cl.login_by_sessionid(urllib.parse.unquote(session_id))
     _ensure_audio_settings(cl)
     extra = {"like_and_view_counts_disabled": 1} if hide_counts else {}
     res = cl.clip_upload(
