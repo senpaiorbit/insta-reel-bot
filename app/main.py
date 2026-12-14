@@ -584,8 +584,23 @@ def audio_check(pk: str, token: str | None = None,
     try:
         cl = _instagrapi_client()
         m = cl.media_info(pk)
+        cm = getattr(m, "clips_metadata", None)
+        music = getattr(cm, "music_info", None) if cm is not None else None
+
+        def _g(obj, name):
+            if obj is None:
+                return None
+            if isinstance(obj, dict):
+                return obj.get(name)
+            return getattr(obj, name, None)
+
         return {"pk": str(m.pk), "code": m.code,
                 "has_audio": bool(m.has_audio),
+                "should_mute_audio": _g(music, "should_mute_audio"),
+                "should_mute_audio_reason": _g(music, "should_mute_audio_reason"),
+                "uses_original_audio": _g(music, "uses_original_audio"),
+                "song": _g(music, "song_name"),
+                "artist": _g(music, "artist_name"),
                 "video_url": str(m.video_url or "")[:120]}
     except Exception as exc:
         return JSONResponse({"error": f"{type(exc).__name__}: {str(exc)[:200]}"},

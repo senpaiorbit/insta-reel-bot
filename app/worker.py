@@ -109,6 +109,7 @@ def run_once(*, settings, db, adapter, hide_counts: bool | None = None,
             candidates,
             already_done=lambda mid: repo.is_completed(db, mid, dest),
             skip_usernames=skip_usernames,
+            require_audio=False,  # has_audio is unreliable in feed payloads
         )
         counters["reels_skipped"] = stats["skipped"]
         if not eligible:
