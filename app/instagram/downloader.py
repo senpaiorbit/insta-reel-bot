@@ -72,14 +72,17 @@ def _cookie_file() -> str | None:
 
 def download_reel(url: str, *, page_url: str = "", timeout: int = 60,
                   max_bytes: int = 100 * 1024 * 1024) -> str:
-    """Download one reel with yt-dlp as a single MP4 (no merge, low CPU)."""
+    """Download one reel with yt-dlp, remuxing DASH audio when present."""
     import yt_dlp
 
     target = page_url or url
     cookie = _cookie_file()
+    try:
+        import imageio_ffmpeg
+        ffmpeg = imageio_ffmpeg.get_ffmpeg_exe()
+    except Exception:  # noqa: BLE001 - merge is optional
+        ffmpeg = None
     opts = {
-        "format": ("best[ext=mp4][acodec!=none]/best[acodec!=none]"
-                   "/best[ext=mp4]/best"),
         "outtmpl": "/tmp/reel_%(id)s.%(ext)s",
         "quiet": True,
         "no_warnings": True,
@@ -91,6 +94,16 @@ def download_reel(url: str, *, page_url: str = "", timeout: int = 60,
         "overwrites": True,
         "max_filesize": max_bytes,
     }
+    if ffmpeg:
+        # Stream-copy remux of separate DASH video+audio: low CPU.
+        opts["ffmpeg_location"] = ffmpeg
+        opts["format"] = ("bestvideo[ext=mp4]+bestaudio[ext=m4a]/"
+                          "bestvideo+bestaudio/"
+                          "best[ext=mp4][acodec!=none]/best")
+        opts["merge_output_format"] = "mp4"
+    else:
+        opts["format"] = ("best[ext=mp4][acodec!=none]/best[acodec!=none]/"
+                          "best[ext=mp4]/best")
     if cookie:
         opts["cookiefile"] = cookie
     ua = os.environ.get("USER_AGENT", "")
