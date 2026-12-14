@@ -620,6 +620,8 @@ def audio_check(pk: str, token: str | None = None,
         except Exception as exc:  # noqa: BLE001 - diagnostic only
             web_handlers = [f"error:{type(exc).__name__}"]
 
+        dash = getattr(m, "dash_info", None)
+        dash_manifest = getattr(dash, "video_dash_manifest", None) if dash else None
         return {"pk": str(m.pk), "code": m.code,
                 "has_audio": bool(m.has_audio),
                 "should_mute_audio": _g(music, "should_mute_audio"),
@@ -628,7 +630,8 @@ def audio_check(pk: str, token: str | None = None,
                 "song": _g(music, "song_name"),
                 "artist": _g(music, "artist_name"),
                 "video_url": str(m.video_url or "")[:120],
-                "web_handlers": web_handlers}
+                "web_handlers": web_handlers,
+                "dash_manifest": (dash_manifest or "")[:700]}
     except Exception as exc:
         return JSONResponse({"error": f"{type(exc).__name__}: {str(exc)[:200]}"},
                             status_code=500)
