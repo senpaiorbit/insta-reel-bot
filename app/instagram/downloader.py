@@ -41,6 +41,34 @@ def download_to_tmp(video_url: str, *, timeout: int = 60,
     return tmp_path
 
 
+def has_audio_track(path: str) -> bool:
+    """True when the MP4 carries a sound handler (audio track).
+
+    Scans the head and tail of the file because ``moov`` may sit at either
+    end. Parse errors return True so a check never blocks an upload.
+    """
+    def _scan(chunk: bytes) -> bool:
+        i = 0
+        while True:
+            j = chunk.find(b"hdlr", i)
+            if j < 0:
+                return False
+            if chunk[j + 12:j + 16] == b"soun":
+                return True
+            i = j + 4
+
+    try:
+        with open(path, "rb") as fh:
+            head = fh.read(2 * 1024 * 1024)
+            fh.seek(0, 2)
+            size = fh.tell()
+            fh.seek(max(0, size - 2 * 1024 * 1024))
+            tail = fh.read()
+        return _scan(head) or _scan(tail)
+    except Exception:  # noqa: BLE001 - never block on a parse error
+        return True
+
+
 def cleanup(*paths: str | None) -> None:
     for path in paths:
         if not path:

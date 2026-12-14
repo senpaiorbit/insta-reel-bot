@@ -150,8 +150,8 @@ def run_once(*, settings, db, adapter, hide_counts: bool | None = None,
                                     notify_override=notify_override,
                                     comment_override=comment_override,
                                     caption_override=caption_override)
-            if isinstance(result, dict) and result.get("status") == "duplicate":
-                continue  # identical content already uploaded; try next
+            if isinstance(result, dict) and result.get("status") in ("duplicate", "no_audio"):
+                continue  # identical or silent content; try next
             return result
 
         repo.finish_run(db, run_id, "no_new_reel" if not last_error else "failed",
@@ -189,6 +189,13 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
             pick.video_url, timeout=settings.HTTP_TIMEOUT_SEC,
             max_bytes=settings.MAX_VIDEO_BYTES)
         activity.emit(f"DOWNLOADED media_id={pick.source_media_id}")
+        if not downloader.has_audio_track(video_path):
+            repo.mark_status(db, pick.source_media_id, dest, "FAILED",
+                             error="source video has no audio track")
+            counters["reels_failed"] += 1
+            activity.emit(f"SKIP no_audio media_id={pick.source_media_id}")
+            log.info("SKIP no_audio media_id=%s", pick.source_media_id)
+            return {"status": "no_audio", "source_media_id": pick.source_media_id}
 
         # Content-hash dedup: the same video can surface under a different
         # media id (reposts); never publish identical bytes twice.

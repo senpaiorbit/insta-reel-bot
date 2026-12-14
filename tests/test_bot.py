@@ -123,6 +123,18 @@ def test_ensure_audio_settings_rewrites_upload_settings():
     assert '"audio_codec_type": "aac"' in rewritten
 
 
+def test_has_audio_track(tmp_path):
+    from app.instagram import downloader
+
+    silent = tmp_path / "silent.mp4"
+    silent.write_bytes(b"\x00" * 32 + b"hdlr" + b"\x00" * 8 + b"vide" + b"\x00" * 32)
+    assert downloader.has_audio_track(str(silent)) is False
+
+    audio = tmp_path / "audio.mp4"
+    audio.write_bytes(b"\x00" * 32 + b"hdlr" + b"\x00" * 8 + b"soun" + b"\x00" * 32)
+    assert downloader.has_audio_track(str(audio)) is True
+
+
 def test_different_destination_account(db):
     repo.try_claim_reel(db, source_media_id="111", destination_account="a")
     repo.mark_status(db, "111", "a", "COMPLETED", destination_media_id="1")
