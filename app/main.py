@@ -575,6 +575,17 @@ def _instagrapi_client():
     return cl
 
 
+def _mp4_handlers(data: bytes) -> list[str]:
+    out = []
+    i = 0
+    while True:
+        j = data.find(b"hdlr", i)
+        if j < 0:
+            return out
+        out.append(data[j + 12:j + 16].decode(errors="replace"))
+        i = j + 4
+
+
 @app.get("/api/audio_check")
 def audio_check(pk: str, token: str | None = None,
                 authorization: str | None = Header(default=None)):
@@ -594,6 +605,21 @@ def audio_check(pk: str, token: str | None = None,
                 return obj.get(name)
             return getattr(obj, name, None)
 
+        import httpx
+
+        from app.instagram.adapter import _best_video_url
+        from app.instagram.client import create_client
+        web_handlers = None
+        try:
+            a = create_client(settings)
+            web = a._ig.media.get_by_shortcode(m.code)
+            wurl = _best_video_url(web)
+            if wurl:
+                web_handlers = _mp4_handlers(
+                    httpx.get(str(wurl), timeout=60).content)
+        except Exception as exc:  # noqa: BLE001 - diagnostic only
+            web_handlers = [f"error:{type(exc).__name__}"]
+
         return {"pk": str(m.pk), "code": m.code,
                 "has_audio": bool(m.has_audio),
                 "should_mute_audio": _g(music, "should_mute_audio"),
@@ -601,7 +627,8 @@ def audio_check(pk: str, token: str | None = None,
                 "uses_original_audio": _g(music, "uses_original_audio"),
                 "song": _g(music, "song_name"),
                 "artist": _g(music, "artist_name"),
-                "video_url": str(m.video_url or "")[:120]}
+                "video_url": str(m.video_url or "")[:120],
+                "web_handlers": web_handlers}
     except Exception as exc:
         return JSONResponse({"error": f"{type(exc).__name__}: {str(exc)[:200]}"},
                             status_code=500)
