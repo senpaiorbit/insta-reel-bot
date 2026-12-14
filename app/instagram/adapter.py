@@ -187,6 +187,7 @@ class ReelCandidate:
     video_url: str = ""
     duration: float = 0.0
     media_type: int = 2
+    has_audio: bool | None = None
     caption_text: str = ""
     raw: dict = field(default_factory=dict)
 
@@ -248,6 +249,7 @@ def normalize_reel(item: Any) -> ReelCandidate | None:
     except (TypeError, ValueError):
         duration = 0.0
     video_url = _best_video_url(item)
+    has_audio = _get(item, "has_audio", default=None)
     cap = _get(item, "caption", default="")
     caption_text = cap.get("text", "") if isinstance(cap, dict) else str(cap or "")
     raw = item if isinstance(item, dict) else getattr(item, "to_dict", lambda: {})()
@@ -258,6 +260,7 @@ def normalize_reel(item: Any) -> ReelCandidate | None:
     return ReelCandidate(
         source_media_id=media_id, shortcode=shortcode, username=username,
         video_url=video_url, duration=duration, media_type=media_type,
+        has_audio=(None if has_audio is None else bool(has_audio)),
         caption_text=caption_text[:500], raw=raw,
     )
 
@@ -543,6 +546,8 @@ class InstagramAdapter:
                 video_url=str(getattr(m, "video_url", "") or ""),
                 duration=float(getattr(m, "video_duration", 0) or 0),
                 media_type=int(getattr(m, "media_type", 2) or 2),
+                has_audio=(None if getattr(m, "has_audio", None) is None
+                           else bool(getattr(m, "has_audio"))),
                 caption_text=str(getattr(m, "caption_text", "") or ""),
             ))
         log.info("DISCOVERY mobile reels usable=%d", len(out))

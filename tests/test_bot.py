@@ -86,6 +86,18 @@ def test_filter_candidates_skips_owner():
     assert stats["reasons"].get("owner_skipped") == 1
 
 
+def test_filter_candidates_skips_no_audio():
+    cands = [
+        ReelCandidate(source_media_id="1", shortcode="a", username="x",
+                      media_type=2, video_url="http://x", has_audio=False),
+        ReelCandidate(source_media_id="2", shortcode="b", username="x",
+                      media_type=2, video_url="http://x", has_audio=True),
+    ]
+    elig, stats = filter_candidates(cands, already_done=lambda m: False)
+    assert [c.source_media_id for c in elig] == ["2"]
+    assert stats["reasons"].get("no_audio") == 1
+
+
 def test_ensure_audio_settings_rewrites_upload_settings():
     from app.instagram import uploader
 

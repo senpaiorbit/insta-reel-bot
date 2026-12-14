@@ -14,7 +14,8 @@ def filter_candidates(candidates: list[ReelCandidate], *,
                       max_duration_sec: float = 0,
                       min_duration_sec: float = 0,
                       blacklist: set[str] | None = None,
-                      skip_usernames: set[str] | None = None) -> tuple[list[ReelCandidate], dict]:
+                      skip_usernames: set[str] | None = None,
+                      require_audio: bool = True) -> tuple[list[ReelCandidate], dict]:
     """Walk the whole batch (never stop after N skips).
 
     Returns (eligible, stats): EVERY eligible candidate in feed order, so the
@@ -42,6 +43,9 @@ def filter_candidates(candidates: list[ReelCandidate], *,
             continue
         if owners and (cand.username or "").strip().lower().lstrip("@") in owners:
             skip(cid, "owner_skipped")
+            continue
+        if require_audio and cand.has_audio is False:
+            skip(cid, "no_audio")
             continue
         if max_duration_sec and cand.duration and cand.duration > max_duration_sec:
             skip(cid, "too_long")
