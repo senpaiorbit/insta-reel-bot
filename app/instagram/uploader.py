@@ -66,21 +66,27 @@ def _current_session_id(adapter) -> str:
         return os.environ.get("SESSION_ID", "")
 
 
-def _upload_via_instagrapi(session_id: str, video_path: str,
+def _upload_via_instagrapi(adapter, session_id: str, video_path: str,
                            cover_path: str | None, caption: str,
                            hide_counts: bool, share_to_feed: bool) -> str:
     """Publish a Reel through the mobile private API (instagrapi).
 
     The web ``configure_to_clips`` endpoint is blocked from datacenter IPs
-    (empty HTML 200); the mobile API accepts the same session.
+    (empty HTML 200); the mobile API accepts the same session. Reuses the
+    adapter's cached client so discovery and upload share one login.
     """
-    from instagrapi import Client
-
-    cl = Client()
+    cl = None
     try:
-        cl.login_by_sessionid(session_id)
-    except Exception:
-        cl.login_by_sessionid(urllib.parse.unquote(session_id))
+        cl = adapter.mobile_client()
+    except Exception:  # noqa: BLE001 - fall back to a fresh client
+        cl = None
+    if cl is None:
+        from instagrapi import Client
+        cl = Client()
+        try:
+            cl.login_by_sessionid(session_id)
+        except Exception:
+            cl.login_by_sessionid(urllib.parse.unquote(session_id))
     extra = {"like_and_view_counts_disabled": 1} if hide_counts else {}
     res = cl.clip_upload(
         video_path,
@@ -111,7 +117,7 @@ def upload_reel(adapter, *, video_path: str, cover_path: str | None,
     if session_id:
         try:
             log.info("UPLOAD trying instagrapi (mobile API)")
-            pk = _upload_via_instagrapi(session_id, video_path, cover_path,
+            pk = _upload_via_instagrapi(adapter, session_id, video_path, cover_path,
                                         caption or "", hide_counts, share_to_feed)
             log.info("UPLOAD success via instagrapi destination_media_id=%s", pk)
             return pk

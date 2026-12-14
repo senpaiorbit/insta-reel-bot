@@ -273,6 +273,7 @@ class InstagramAdapter:
 
     def __init__(self, session_file: str = "/tmp/igh_session.json"):
         self._ig: Any = None
+        self._mobile_client: Any = None
         self.session_file = session_file
 
     # -- construction -----------------------------------------------------
@@ -423,26 +424,29 @@ class InstagramAdapter:
         # Real signature (installed source): get_reels_feed(count, cursor)
         # -> {posts, has_next, end_cursor, count}. REST fallback may use
         # {items, more_available, next_max_id} — accept both.
-        while len(items) < count and seen_pages < 10:
-            page = self._ig.feed.get_reels_feed(count=min(count, 20), cursor=cursor)
-            if isinstance(page, dict):
-                batch = page.get("posts", page.get("items", []))
-            else:
-                batch = []
-            if not batch and hasattr(page, "items") and not isinstance(page, dict):
-                items_attr = page.items  # type: ignore[union-attr]
-                batch = items_attr if isinstance(items_attr, list) else []
-            if not batch:
-                break
-            items.extend(batch)
-            if isinstance(page, dict):
-                more = page.get("has_next", page.get("more_available", False))
-                cursor = page.get("end_cursor", page.get("next_max_id"))
-            else:
-                more, cursor = False, None
-            seen_pages += 1
-            if not more or not cursor:
-                break
+        try:
+            while len(items) < count and seen_pages < 10:
+                page = self._ig.feed.get_reels_feed(count=min(count, 20), cursor=cursor)
+                if isinstance(page, dict):
+                    batch = page.get("posts", page.get("items", []))
+                else:
+                    batch = []
+                if not batch and hasattr(page, "items") and not isinstance(page, dict):
+                    items_attr = page.items  # type: ignore[union-attr]
+                    batch = items_attr if isinstance(items_attr, list) else []
+                if not batch:
+                    break
+                items.extend(batch)
+                if isinstance(page, dict):
+                    more = page.get("has_next", page.get("more_available", False))
+                    cursor = page.get("end_cursor", page.get("next_max_id"))
+                else:
+                    more, cursor = False, None
+                seen_pages += 1
+                if not more or not cursor:
+                    break
+        except Exception as exc:  # noqa: BLE001 - fall through to fallbacks
+            log.warning("DISCOVERY reels feed failed: %r", exc)
         out = []
         for entry in items[:count]:
             cand = normalize_reel(entry)
@@ -451,6 +455,8 @@ class InstagramAdapter:
         log.info("DISCOVERY found=%d usable=%d", len(items), len(out))
         if not out:
             out = self._timeline_fallback(count)
+        if not out:
+            out = self._mobile_reels_fallback(count)
         return out
 
     def _timeline_fallback(self, count: int) -> list[ReelCandidate]:
@@ -485,6 +491,63 @@ class InstagramAdapter:
         log.info("DISCOVERY timeline fallback usable=%d", len(out))
         from app import activity as _act
         _act.emit(f"DISCOVERY reels feed empty, timeline fallback usable={len(out)}")
+        return out
+
+    def _session_id(self) -> str:
+        try:
+            return str(self._ig._session_mgr._sessions[0].session_id or "")
+        except Exception:  # noqa: BLE001
+            import os
+            return os.environ.get("SESSION_ID", "")
+
+    def mobile_client(self):
+        """Cached instagrapi (mobile private API) client, or None."""
+        if self._mobile_client is not None:
+            return self._mobile_client
+        session_id = self._session_id()
+        if not session_id:
+            return None
+        import urllib.parse
+
+        from instagrapi import Client
+        cl = Client()
+        try:
+            cl.login_by_sessionid(session_id)
+        except Exception:
+            cl.login_by_sessionid(urllib.parse.unquote(session_id))
+        self._mobile_client = cl
+        return cl
+
+    def _mobile_reels_fallback(self, count: int) -> list[ReelCandidate]:
+        """Reels tab via the mobile private API (works when web is blocked)."""
+        try:
+            cl = self.mobile_client()
+            if cl is None:
+                return []
+            medias = cl.reels(amount=count)
+        except Exception as exc:  # noqa: BLE001 - fallback must never raise
+            log.warning("DISCOVERY mobile reels failed: %r", exc)
+            return []
+        out: list[ReelCandidate] = []
+        seen: set[str] = set()
+        for m in medias:
+            pk = str(getattr(m, "pk", "") or "")
+            if not pk or pk in seen:
+                continue
+            seen.add(pk)
+            user = getattr(m, "user", None)
+            out.append(ReelCandidate(
+                source_media_id=pk,
+                shortcode=str(getattr(m, "code", "") or ""),
+                username=str(getattr(user, "username", "") if user else ""),
+                video_url=str(getattr(m, "video_url", "") or ""),
+                duration=float(getattr(m, "video_duration", 0) or 0),
+                media_type=int(getattr(m, "media_type", 2) or 2),
+                caption_text=str(getattr(m, "caption_text", "") or ""),
+            ))
+        log.info("DISCOVERY mobile reels usable=%d", len(out))
+        from app import activity as _act
+        _act.emit(f"DISCOVERY mobile reels usable={len(out)}")
         return out
 
     # -- video url fallback ------------------------------------------------
