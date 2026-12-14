@@ -561,3 +561,64 @@ def upload(token: str | None = None,
             repo.release_lock(db)
         except Exception:
             pass
+
+
+def _instagrapi_client():
+    import urllib.parse
+
+    from instagrapi import Client
+    cl = Client()
+    try:
+        cl.login_by_sessionid(settings.SESSION_ID)
+    except Exception:
+        cl.login_by_sessionid(urllib.parse.unquote(settings.SESSION_ID))
+    return cl
+
+
+@app.get("/api/audio_check")
+def audio_check(pk: str, token: str | None = None,
+                authorization: str | None = Header(default=None)):
+    """Admin: report whether one published reel kept its audio."""
+    if not _authorized(authorization, token):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    try:
+        cl = _instagrapi_client()
+        m = cl.media_info(pk)
+        return {"pk": str(m.pk), "code": m.code,
+                "has_audio": bool(m.has_audio),
+                "video_url": str(m.video_url or "")[:120]}
+    except Exception as exc:
+        return JSONResponse({"error": f"{type(exc).__name__}: {str(exc)[:200]}"},
+                            status_code=500)
+
+
+@app.get("/api/admin/reels")
+def admin_reels(mode: str = "delete", keep: int = 0, token: str | None = None,
+                authorization: str | None = Header(default=None)):
+    """Admin: delete or archive the account's own reels.
+
+    mode=delete|archive; keep=N keeps the N newest and processes the rest.
+    """
+    if not _authorized(authorization, token):
+        raise HTTPException(status_code=401, detail="unauthorized")
+    if mode not in ("delete", "archive"):
+        raise HTTPException(status_code=400, detail="mode must be delete|archive")
+    try:
+        cl = _instagrapi_client()
+        medias = cl.user_medias(cl.user_id, amount=200)
+        medias = sorted(medias, key=lambda m: int(m.pk), reverse=True)
+        targets = medias[keep:] if keep > 0 else medias
+        results = []
+        for m in targets:
+            try:
+                ok = (cl.media_archive(m.pk) if mode == "archive"
+                      else cl.media_delete(m.pk))
+                results.append({"pk": str(m.pk), "code": m.code, "ok": bool(ok)})
+            except Exception as exc:  # noqa: BLE001 - continue with the rest
+                results.append({"pk": str(m.pk), "code": m.code,
+                                "error": f"{type(exc).__name__}: {str(exc)[:160]}"})
+        return {"mode": mode, "keep": keep, "total": len(medias),
+                "processed": len(results), "results": results}
+    except Exception as exc:
+        return JSONResponse({"error": f"{type(exc).__name__}: {str(exc)[:200]}"},
+                            status_code=500)

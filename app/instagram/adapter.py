@@ -560,6 +560,22 @@ class InstagramAdapter:
                   f"shortcode={cand.shortcode or '-'}")
         log.info("RESOLVE start media_id=%s shortcode=%s",
                  cand.source_media_id, cand.shortcode or "-")
+        # 0) mobile private API: its video_url carries the audio track.
+        # The web resolvers below can return a video-only URL (silent reel).
+        _act.emit("RESOLVE trying mobile media_info ...")
+        try:
+            cl = self.mobile_client()
+            if cl is not None and cand.source_media_id:
+                media = cl.media_info(cand.source_media_id)
+                url = str(getattr(media, "video_url", "") or "")
+                _act.emit(f"RESOLVE mobile media_info done has_url={bool(url)}")
+                if url:
+                    cand.video_url = url
+                    return cand
+        except Exception as exc:  # noqa: BLE001 - fall through to web resolvers
+            _act.emit(f"RESOLVE mobile media_info failed: {type(exc).__name__}")
+            log.warning("DISCOVERY mobile media_info failed for %s: %r",
+                        cand.source_media_id, exc)
         if not cand.shortcode:
             _act.emit("RESOLVE abort: no shortcode")
             return cand
