@@ -41,6 +41,82 @@ def download_to_tmp(video_url: str, *, timeout: int = 60,
     return tmp_path
 
 
+_COOKIE_ENV = {
+    "sessionid": "SESSION_ID",
+    "csrftoken": "CSRF_TOKEN",
+    "ds_user_id": "DS_USER_ID",
+    "mid": "MID",
+    "ig_did": "IG_DID",
+    "datr": "DATR",
+    "rur": "RUR",
+}
+
+
+def _cookie_file() -> str | None:
+    """Write a Netscape cookie file from the configured IG session."""
+    expiry = int(time.time()) + 30 * 86400
+    lines = ["# Netscape HTTP Cookie File"]
+    found = False
+    for name, env_key in _COOKIE_ENV.items():
+        value = os.environ.get(env_key, "")
+        if value:
+            lines.append(f".instagram.com\tTRUE\t/\tTRUE\t{expiry}\t{name}\t{value}")
+            found = True
+    if not found:
+        return None
+    fd, path = tempfile.mkstemp(prefix="ig_cookies_", suffix=".txt", dir="/tmp")
+    with os.fdopen(fd, "w") as fh:
+        fh.write("\n".join(lines) + "\n")
+    return path
+
+
+def download_reel(url: str, *, page_url: str = "", timeout: int = 60,
+                  max_bytes: int = 100 * 1024 * 1024) -> str:
+    """Download one reel with yt-dlp as a single MP4 (no merge, low CPU)."""
+    import yt_dlp
+
+    target = page_url or url
+    cookie = _cookie_file()
+    opts = {
+        "format": ("best[ext=mp4][acodec!=none]/best[acodec!=none]"
+                   "/best[ext=mp4]/best"),
+        "outtmpl": "/tmp/reel_%(id)s.%(ext)s",
+        "quiet": True,
+        "no_warnings": True,
+        "noplaylist": True,
+        "retries": 3,
+        "fragment_retries": 3,
+        "socket_timeout": timeout,
+        "nocheckcertificate": True,
+        "overwrites": True,
+        "max_filesize": max_bytes,
+    }
+    if cookie:
+        opts["cookiefile"] = cookie
+    ua = os.environ.get("USER_AGENT", "")
+    if ua:
+        opts["user_agent"] = ua
+    log.info("YTDLP start url=%.100s", target)
+    try:
+        with yt_dlp.YoutubeDL(opts) as ydl:
+            info = ydl.extract_info(target, download=True)
+            path = ydl.prepare_filename(info)
+        if not path or not Path(path).exists():
+            matches = list(Path("/tmp").glob(f"reel_{info.get('id', '*')}.*"))
+            path = str(matches[0]) if matches else ""
+        if not path or not Path(path).exists():
+            raise RuntimeError("yt-dlp produced no file")
+        log.info("YTDLP success path=%s bytes=%d", path,
+                 Path(path).stat().st_size)
+        return path
+    finally:
+        if cookie:
+            try:
+                os.unlink(cookie)
+            except OSError:
+                pass
+
+
 def has_audio_track(path: str) -> bool:
     """True when the MP4 carries a sound handler (audio track).
 

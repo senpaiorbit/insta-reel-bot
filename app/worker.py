@@ -185,9 +185,17 @@ def _upload_picked(*, db, adapter, settings, dest, pick, counters,
     cover_label = ""
     try:
         repo.mark_status(db, pick.source_media_id, dest, "DOWNLOADED")
-        video_path = downloader.download_to_tmp(
-            pick.video_url, timeout=settings.HTTP_TIMEOUT_SEC,
-            max_bytes=settings.MAX_VIDEO_BYTES)
+        try:
+            video_path = downloader.download_reel(
+                pick.video_url, page_url=pick.page_url,
+                timeout=settings.HTTP_TIMEOUT_SEC,
+                max_bytes=settings.MAX_VIDEO_BYTES)
+        except Exception as exc:  # noqa: BLE001 - fall back to direct GET
+            log.warning("YTDLP failed, falling back to direct: %r", exc)
+            activity.emit("DOWNLOAD yt-dlp failed, using direct GET")
+            video_path = downloader.download_to_tmp(
+                pick.video_url, timeout=settings.HTTP_TIMEOUT_SEC,
+                max_bytes=settings.MAX_VIDEO_BYTES)
         activity.emit(f"DOWNLOADED media_id={pick.source_media_id}")
         if not downloader.has_audio_track(video_path):
             repo.mark_status(db, pick.source_media_id, dest, "FAILED",

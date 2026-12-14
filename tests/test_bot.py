@@ -135,6 +135,26 @@ def test_has_audio_track(tmp_path):
     assert downloader.has_audio_track(str(audio)) is True
 
 
+def test_cookie_file(monkeypatch):
+    import os
+    from app.instagram import downloader
+
+    monkeypatch.setenv("SESSION_ID", "sid")
+    monkeypatch.setenv("CSRF_TOKEN", "csrf")
+    path = downloader._cookie_file()
+    assert path and os.path.exists(path)
+    with open(path) as fh:
+        text = fh.read()
+    assert "sessionid\tsid" in text
+    assert "csrftoken\tcsrf" in text
+    os.unlink(path)
+
+
+def test_candidate_page_url():
+    c = ReelCandidate(source_media_id="1", shortcode="abc")
+    assert c.page_url == "https://www.instagram.com/reel/abc/"
+
+
 def test_different_destination_account(db):
     repo.try_claim_reel(db, source_media_id="111", destination_account="a")
     repo.mark_status(db, "111", "a", "COMPLETED", destination_media_id="1")

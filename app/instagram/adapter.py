@@ -191,6 +191,11 @@ class ReelCandidate:
     caption_text: str = ""
     raw: dict = field(default_factory=dict)
 
+    @property
+    def page_url(self) -> str:
+        return (f"https://www.instagram.com/reel/{self.shortcode}/"
+                if self.shortcode else "")
+
 def _get(obj: Any, *names: str, default: Any = "") -> Any:
     """Read attr-or-key across Pydantic models and plain dicts."""
     for name in names:
