@@ -131,9 +131,9 @@ def run_once(*, settings, db, adapter, hide_counts: bool | None = None,
                 continue
 
             counters["reels_attempted"] += 1
-            resolved_tried += 1
             pick = adapter.ensure_video_url(pick)
             if not pick.video_url:
+                resolved_tried += 1
                 last_error = "source reel is not downloadable (no video_url)"
                 log.warning("RESOLVE failed media_id=%s", pick.source_media_id)
                 activity.emit(f"RESOLVE failed media_id={pick.source_media_id}")
