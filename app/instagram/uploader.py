@@ -66,6 +66,37 @@ def _current_session_id(adapter) -> str:
         return os.environ.get("SESSION_ID", "")
 
 
+def _ensure_audio_settings(cl) -> None:
+    """Keep the source audio in the published reel.
+
+    instagrapi sends ``audio_bit_rate_bps=-1`` and ``audio_codec_type=None``
+    in upload_settings, which makes Instagram transcode the reel without
+    audio. Rewrite those fields to real AAC values.
+    """
+    if getattr(cl, "_audio_settings_patched", False):
+        return
+    import json
+    original = cl.private.post
+
+    def post(url, *args, **kwargs):
+        if "/upload_settings/" in str(url):
+            data = kwargs.get("data")
+            if isinstance(data, str):
+                try:
+                    obj = json.loads(data)
+                    video = obj.get("upload_setting_properties", {}).get("video", {})
+                    if video:
+                        video["audio_bit_rate_bps"] = 128000
+                        video["audio_codec_type"] = "aac"
+                        kwargs["data"] = json.dumps(obj)
+                except Exception:  # noqa: BLE001 - never break the upload
+                    pass
+        return original(url, *args, **kwargs)
+
+    cl.private.post = post
+    cl._audio_settings_patched = True
+
+
 def _upload_via_instagrapi(adapter, session_id: str, video_path: str,
                            cover_path: str | None, caption: str,
                            hide_counts: bool, share_to_feed: bool) -> str:
@@ -87,6 +118,7 @@ def _upload_via_instagrapi(adapter, session_id: str, video_path: str,
             cl.login_by_sessionid(session_id)
         except Exception:
             cl.login_by_sessionid(urllib.parse.unquote(session_id))
+    _ensure_audio_settings(cl)
     extra = {"like_and_view_counts_disabled": 1} if hide_counts else {}
     res = cl.clip_upload(
         video_path,
